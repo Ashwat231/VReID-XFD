@@ -15,6 +15,7 @@ import os
 import argparse
 from config import cfg
 
+
 def set_seed(seed):
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)
@@ -24,6 +25,7 @@ def set_seed(seed):
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = True
 
+
 if __name__ == '__main__':
 
     parser = argparse.ArgumentParser(description="ReID Baseline Training")
@@ -31,10 +33,10 @@ if __name__ == '__main__':
         "--config_file", default="configs/person/vit_clipreid.yml", help="path to config file", type=str
     )
     parser.add_argument(
-        "--stage1weight", default="", help="path to config file", type=str
+        "--stage1weight", default="", help="path to stage1 weight", type=str
     )
-    parser.add_argument("opts", help="Modify config options using the command-line", default=None,
-                        nargs=argparse.REMAINDER)
+    parser.add_argument("opts", help="Modify config options using the command-line",
+                        default=None, nargs=argparse.REMAINDER)
     parser.add_argument("--local_rank", default=0, type=int)
     args = parser.parse_args()
 
@@ -73,55 +75,70 @@ if __name__ == '__main__':
      _, _,
      num_classes, num_query, num_camera) = make_dataloader(cfg)
 
-    # TODO
     model = make_model(cfg, num_class=num_classes, camera_num=num_camera, view_num=0)
-#ADDED START--------------------------------------------------------------------------
+
+#ADDED----------------------------------------------------------------------------------------------------------------------------------
+    # Select last two transformer blocks depending on backbone
+    if cfg.MODEL.NAME == "ViT-L-14":
+        target_blocks = ["resblocks.22", "resblocks.23"]  # L-14 has 24 blocks (0–23)
+    elif cfg.MODEL.NAME == "ViT-B-16":
+        target_blocks = ["resblocks.10", "resblocks.11"]  # B-16 has 12 blocks (0–11)
+    else:
+        target_blocks = ["resblocks.10", "resblocks.11"]  # safe fallback
+
+    train_keywords = ["prompt", "adapter", "dat", "pbp", "qtw", "vcah", "temporal_attn", "cv_embed"]
+
     for name, param in model.named_parameters():
         lname = name.lower()
-        if("prompt" in lname or "adapter" in lname or "dat" in lname or "pbp" in lname or "qtw" in lname or "vcah" in lname):
+
+        # Always train prompt/adapters/pbp/qtw/vcah modules
+        if any(k in lname for k in train_keywords):
             param.requires_grad = True
-        elif("image_encoder" in lname and ("resblocks.10" in lname or "resblocks.11" in lname)):
+
+        # Train last 2 transformer blocks (backbone-aware)
+        elif "image_encoder" in lname and any(tb in lname for tb in target_blocks):
             param.requires_grad = True
-        elif("classifier" in lname or "bottleneck" in lname):
+
+        # Train classifier & bottleneck
+        elif any(k in lname for k in ["classifier", "bottleneck"]):
             param.requires_grad = True
+
+        # Freeze everything else
         else:
             param.requires_grad = False
-#ADDED END--------------------------------------------------------------------------
+# ADDED END==========================================================================
 
     loss_func, center_criterion = make_loss(cfg, num_classes=num_classes)
 
-    # optimizer_1stage = make_optimizer_1stage(cfg, model)  # CHANGED
-    # scheduler_1stage = CosineAnnealingLR(optimizer_1stage, T_max=cfg.SOLVER.STAGE1.MAX_EPOCHS, eta_min=cfg.SOLVER.STAGE1.LR_MIN)  # CHANGED
+    # -------------------- Stage 1 Optimizer Setup --------------------
+    base_lr_s1 = cfg.SOLVER.STAGE1.BASE_LR
+    backbone_lr_s1 = base_lr_s1 * 0.1
 
-    base_lr_s1 = cfg.SOLVER.STAGE1.BASE_LR      # CHANGED
-    backbone_lr_s1 = base_lr_s1 * 0.1           # CHANGED
+    backbone_params_s1 = []
+    other_params_s1 = []
 
-    backbone_params_s1 = []                     # CHANGED
-    other_params_s1 = []                        # CHANGED
+    for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
+        lname = name.lower()
+        if "image_encoder" in lname and any(tb in lname for tb in target_blocks):
+            backbone_params_s1.append(p)
+        else:
+            other_params_s1.append(p)
 
-    for name, p in model.named_parameters():    # CHANGED
-        if not p.requires_grad:                 # CHANGED
-            continue                            # CHANGED
-        lname = name.lower()                    # CHANGED
-        if ("image_encoder" in lname and        # CHANGED
-            ("resblocks.10" in lname or "resblocks.11" in lname)):  # CHANGED
-            backbone_params_s1.append(p)        # CHANGED
-        else:                                   # CHANGED
-            other_params_s1.append(p)           # CHANGED
+    optimizer_1stage = torch.optim.Adam(
+        [
+            {"params": backbone_params_s1, "lr": backbone_lr_s1},
+            {"params": other_params_s1, "lr": base_lr_s1},
+        ],
+        weight_decay=cfg.SOLVER.STAGE1.WEIGHT_DECAY
+    )
 
-    optimizer_1stage = torch.optim.Adam(        # CHANGED
-        [                                      # CHANGED
-            {"params": backbone_params_s1, "lr": backbone_lr_s1},  # CHANGED
-            {"params": other_params_s1, "lr": base_lr_s1},        # CHANGED
-        ],                                      # CHANGED
-        weight_decay=cfg.SOLVER.STAGE1.WEIGHT_DECAY  # CHANGED
-    )                                           # CHANGED
-
-    scheduler_1stage = CosineAnnealingLR(       # CHANGED
-        optimizer_1stage,                       # CHANGED
-        T_max=cfg.SOLVER.STAGE1.MAX_EPOCHS,     # CHANGED
-        eta_min=cfg.SOLVER.STAGE1.LR_MIN        # CHANGED
-    )                                           # CHANGED
+    scheduler_1stage = CosineAnnealingLR(
+        optimizer_1stage,
+        T_max=cfg.SOLVER.STAGE1.MAX_EPOCHS,
+        eta_min=cfg.SOLVER.STAGE1.LR_MIN
+    )
 
     if cfg.stage1weight != "":
         logger.info("skip stage one")
@@ -137,8 +154,27 @@ if __name__ == '__main__':
             args.local_rank
         )
 
-    optimizer_2stage, optimizer_center_2stage = make_optimizer_2stage_dat_and_prompt(cfg, model, center_criterion)
-    scheduler_2stage = CosineAnnealingLR(optimizer_2stage, T_max = cfg.SOLVER.STAGE2.MAX_EPOCHS, eta_min=cfg.SOLVER.STAGE1.LR_MIN)
+    # -------------------- Stage 2 --------------------
+    optimizer_2stage, optimizer_center_2stage = make_optimizer_2stage_dat_and_prompt(
+        cfg, model, center_criterion
+    )
+
+    if (not cfg.MODEL.DIST_TRAIN) or (args.local_rank == 0):
+        opt_ids = {id(p) for g in optimizer_2stage.param_groups for p in g["params"]}
+        missing = [n for n, p in model.named_parameters() if p.requires_grad and id(p) not in opt_ids]
+
+        print("========== DEBUG optimizer_2stage ==========")
+        print("Training params-------------------------", len(missing))
+        if len(missing) > 0:
+            print("\n".join(missing[:50]))
+        print("========== DEBUG optimizer_2stage ==========")
+
+
+    scheduler_2stage = CosineAnnealingLR(
+        optimizer_2stage,
+        T_max=cfg.SOLVER.STAGE2.MAX_EPOCHS,
+        eta_min=cfg.SOLVER.STAGE1.LR_MIN
+    )
 
     do_train_stage2(
         cfg,

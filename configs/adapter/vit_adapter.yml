@@ -3,8 +3,8 @@ MODEL:
   METRIC_LOSS_TYPE: 'triplet'
   IF_LABELSMOOTH: 'on'
   IF_WITH_CENTER: 'no'
-  NAME: 'ViT-B-16'#--------------------------NAME: 'ViT-L-16' 
-  STRIDE_SIZE: [16, 16] #----------------------STRIDE_SIZE: [14, 14]
+  NAME: 'ViT-L-14'#--------------------------NAME: 'ViT-B-16' 
+  STRIDE_SIZE: [14, 14] #----------------------STRIDE_SIZE: [16, 16]
   ID_LOSS_WEIGHT: 0.25      # ID Loss
   TRIPLET_LOSS_WEIGHT: 1.0  # Triplet Loss
   I2T_LOSS_WEIGHT: 1.0      # i2t_ce_loss
@@ -48,13 +48,13 @@ SOLVER:
   STAGE1:
     IMS_PER_BATCH: 48
     OPTIMIZER_NAME: "Adam"
-    BASE_LR: 0.00035
+    BASE_LR: 0.0002
     WARMUP_LR_INIT: 0.00001
     LR_MIN: 1e-6
     WARMUP_METHOD: 'linear'
     WEIGHT_DECAY: 1e-4
     WEIGHT_DECAY_BIAS: 1e-4
-    MAX_EPOCHS: 50          # you can increase later after testing
+    MAX_EPOCHS: 50          # Can increase later after testing
     CHECKPOINT_PERIOD: 5
     LOG_PERIOD: 10
     WARMUP_EPOCHS: 5
@@ -70,12 +70,12 @@ SOLVER:
     WEIGHT_DECAY: 0.00025
     WEIGHT_DECAY_BIAS: 0.0001
     LARGE_FC_LR: False
-    MAX_EPOCHS: 20 #-----------------------------------------------------------
+    MAX_EPOCHS: 40 #-----------------------------------------------------------
     CHECKPOINT_PERIOD: 5
     LOG_PERIOD: 50
     EVAL_PERIOD: 1
     BIAS_LR_FACTOR: 2
-    STEPS: [30,35]
+    STEPS: [18,24]
     GAMMA: 0.1
 
 TEST:

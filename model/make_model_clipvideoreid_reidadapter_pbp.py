@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import numpy as np
+import os
 
 from .clip.model import ResidualAttentionBlock, LayerNorm
 from .clip.simple_tokenizer import SimpleTokenizer as _Tokenizer
@@ -76,9 +77,15 @@ class build_transformer(nn.Module):
         self.cos_layer = cfg.MODEL.COS_LAYER
         self.neck = cfg.MODEL.NECK
         self.neck_feat = cfg.TEST.NECK_FEAT
+
         if self.model_name == 'ViT-B-16':
             self.in_planes = 768
             self.in_planes_proj = 512
+#ADDED-------------------------------------------------------------------------------------
+        elif self.model_name == 'ViT-L-14':
+            self.in_planes = 1024
+            self.in_planes_proj = 768
+#ADDED END-------------------------------------------------------------------------------------
         elif self.model_name == 'RN50':
             self.in_planes = 2048
             self.in_planes_proj = 1024
@@ -105,8 +112,12 @@ class build_transformer(nn.Module):
         
         self.temporal_attn = TemporalAttention(self.in_planes) #ADDED----------------------------------------------------------------------------------------------------------------
         self.temporal_attn_proj = TemporalAttention(self.in_planes_proj) #ADDED------------------------------------------------------------------------------------------------------
-
-
+#ADDED--------------------------------------------------------------------
+        if self.model_name == "ViT-L-14":
+            patch = 14
+        else:
+            patch = 16
+#ADDED END--------------------------------------------------------------------
         self.h_resolution = int((cfg.INPUT.SIZE_TRAIN[0]-16)//cfg.MODEL.STRIDE_SIZE[0] + 1)
         self.w_resolution = int((cfg.INPUT.SIZE_TRAIN[1]-16)//cfg.MODEL.STRIDE_SIZE[1] + 1)
         self.vision_stride_size = cfg.MODEL.STRIDE_SIZE[0]
@@ -128,10 +139,11 @@ class build_transformer(nn.Module):
                 num_classes,
                 clip_model.dtype,
                 clip_model.token_embedding,
-                self.learnable_prompt_len)
+                self.learnable_prompt_len,
+                clip_model.ln_final.weight.shape[0]) #ADDED-----------------------------------------------------------
         else:
             print("not use learnable prompt")
-            self.prompt_learner = PromptLearner_base(num_classes, clip_model.dtype, clip_model.token_embedding)
+            self.prompt_learner = PromptLearner_base(num_classes, clip_model.dtype, clip_model.token_embedding, clip_model.ln_final.weight.shape[0]) #ADDED--------------------------------------------------
         self.text_encoder = TextEncoder(clip_model)
 
 
@@ -147,7 +159,7 @@ class build_transformer(nn.Module):
             image_features_last, image_features, image_features_proj = self.image_encoder(x, use_dat=False)
             if self.model_name == 'RN50':
                 return image_features_proj[0]
-            elif self.model_name == 'ViT-B-16':
+            elif self.model_name in ['ViT-B-16', 'ViT-L-14']: #ADDED--------------------------------------------------------------------------------
                 img_feature_proj = image_features_proj[:, 0]
                 img_feature_proj = einops.rearrange(img_feature_proj, '(b t) d -> b t d', b=batch)
                 img_feature_proj = torch.mean(img_feature_proj, dim=1)
@@ -159,7 +171,7 @@ class build_transformer(nn.Module):
             img_feature = nn.functional.avg_pool2d(image_features, image_features.shape[2:4]).view(x.shape[0], -1) 
             img_feature_proj = image_features_proj[0]
 
-        elif self.model_name == 'ViT-B-16':
+        elif self.model_name in ['ViT-B-16','ViT-L-14']:#ADDED---------------------------------------------------------------------------------------------------------------------
             if self.cv_embed != None:
                 cv_emb = self.cv_embed[:, :, cam_label]
             else:
@@ -213,7 +225,13 @@ def make_model(cfg, num_class, camera_num, view_num):
 from model.clip import clip
 def load_clip_to_cpu(backbone_name, h_resolution, w_resolution, vision_stride_size, cfg):
     url = clip._MODELS[backbone_name]
-    model_path = clip._download(url)
+#ADDED--------------------------------------------------------------------------------------    
+    # IF weight is a local file loads from the local system else downlaods from below line
+    if os.path.isfile(url): 
+        model_path = url
+    else:
+#ADDED END-----------------------------------------------------------------------------------
+        model_path = clip._download(url)
 
     try:
         # loading JIT archive
@@ -238,7 +256,7 @@ def load_clip_to_cpu(backbone_name, h_resolution, w_resolution, vision_stride_si
     return model
 
 class PromptLearner_Learnable(nn.Module):
-    def __init__(self, num_class, dtype, token_embedding, prompt_len=0):
+    def __init__(self, num_class, dtype, token_embedding, prompt_len=0, ctx_dim=512):#ADDED---------------------------------------------
         super().__init__()
         if prompt_len == 0:
             assert 1 < 0
@@ -250,7 +268,7 @@ class PromptLearner_Learnable(nn.Module):
         ctx_init = prefix_suffix_init + ctx_init + prefix_suffix_init
         ctx_init = ctx_init[:-1] + '.'
 
-        ctx_dim = 512
+        #COMMENTED THIS -> ctx_dim = 512
         # use given words to initialize context vectors
         ctx_init = ctx_init.replace("_", " ")
         
@@ -303,7 +321,7 @@ class PromptLearner_Learnable(nn.Module):
 
 
 class PromptLearner_Learnable2(nn.Module):
-    def __init__(self, num_class, dtype, token_embedding, prompt_len=0):
+    def __init__(self, num_class, dtype, token_embedding, prompt_len=0,ctx_dim=512): #ADDED--------------------------------------------------
         super().__init__()
         if prompt_len == 0:
             assert 1 < 0
@@ -315,7 +333,7 @@ class PromptLearner_Learnable2(nn.Module):
         ctx_init = ctx_init + suffix_init
         ctx_init = ctx_init[:-1] + '.'
 
-        ctx_dim = 512
+        #COMMENTED THIS -> ctx_dim = 512
         # use given words to initialize context vectors
         ctx_init = ctx_init.replace("_", " ")
 
@@ -365,11 +383,11 @@ class PromptLearner_Learnable2(nn.Module):
         return prompts
 
 class PromptLearner_base(nn.Module):
-    def __init__(self, num_class, dtype, token_embedding):
+    def __init__(self, num_class, dtype, token_embedding, ctx_dim=512):#ADDED--------------------------------------------------
         super().__init__()
         ctx_init = "A photo of a X X X X person."
 
-        ctx_dim = 512
+        #COMMENTED THIS -> ctx_dim = 512
         # use given words to initialize context vectors
         ctx_init = ctx_init.replace("_", " ")
         n_ctx = 4

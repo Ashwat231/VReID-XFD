@@ -437,7 +437,7 @@ def main():
     
     print(f"Loading checkpoint from: {args.model_path}")
     checkpoint = torch.load(args.model_path, map_location='cpu')
-    model.load_state_dict(checkpoint)
+    model.load_state_dict(checkpoint, strict=False) #ADDED-------------------------------------------------------
     model.eval()
     
     if use_gpu:

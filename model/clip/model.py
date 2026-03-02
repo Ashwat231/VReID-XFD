@@ -497,8 +497,8 @@ class VisionTransformer(nn.Module):
         
         x = x.permute(1, 0, 2)  # NLD -> LND
         
-        x11 = self.transformer.resblocks[:11](x)
-        x12 = self.transformer.resblocks[11](x11)
+        x11 = self.transformer.resblocks[:-1](x)
+        x12 = self.transformer.resblocks[-1](x11)
         x11 = x11.permute(1, 0, 2)  # LND -> NLD  
         x12 = x12.permute(1, 0, 2)  # LND -> NLD  
 
@@ -506,6 +506,8 @@ class VisionTransformer(nn.Module):
 
         if self.proj is not None:
             xproj = x12 @ self.proj   
+        else:
+            xproj = x12
 
         return x11, x12, xproj
 
@@ -551,8 +553,12 @@ class VisionTransformer_DAT_PT(nn.Module):
 
         x = x.permute(1, 0, 2)  # NLD -> LND
 
-        x11 = self.transformer.resblocks[:11]([x, use_dat, cv_emb])[0]
-        x12 = self.transformer.resblocks[11]([x11, use_dat, cv_emb])[0]
+        out = self.transformer.resblocks[:-1]([x, use_dat, cv_emb]) #ADDED--------------------------------------------------------------------------------
+        x11 = out[0] #ADDED--------------------------------------------------------------------------------
+
+        out = self.transformer.resblocks[-1]([x11, use_dat, cv_emb]) #ADDED--------------------------------------------------------------------------------
+        x12 = out[0] #ADDED--------------------------------------------------------------------------------
+
         x11 = x11.permute(1, 0, 2)  # LND -> NLD
         x12 = x12.permute(1, 0, 2)  # LND -> NLD
 
@@ -560,6 +566,8 @@ class VisionTransformer_DAT_PT(nn.Module):
 
         if self.proj is not None:
             xproj = x12 @ self.proj
+        else: #ADDED--------------------------------------------------------------------------------
+            xproj = x12 #ADDED--------------------------------------------------------------------------------
 
         return x11, x12, xproj
 
